@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "tcp_client.hh"
 
@@ -96,7 +97,8 @@ std::string make_log_path() {
 
 }  // namespace
 
-TestServerProcess::TestServerProcess(unsigned smp, std::optional<unsigned> fd_limit)
+TestServerProcess::TestServerProcess(unsigned smp, std::optional<unsigned> fd_limit,
+                                     std::optional<std::string> memory)
     : port_(find_free_port()), log_path_(make_log_path()) {
     if (something_listening(port_)) {
         // The bind-then-close/exec window above raced with something else
@@ -150,9 +152,15 @@ TestServerProcess::TestServerProcess(unsigned smp, std::optional<unsigned> fd_li
             }
         }
 
-        ::execl(bin_path, bin_path, "--port", port_str.c_str(), "--smp", smp_str.c_str(),
-                static_cast<char*>(nullptr));
-        // execl only returns on failure.
+        std::vector<const char*> argv = {bin_path, "--port", port_str.c_str(), "--smp",
+                                         smp_str.c_str()};
+        if (memory) {
+            argv.push_back("-m");
+            argv.push_back(memory->c_str());
+        }
+        argv.push_back(nullptr);
+        ::execv(bin_path, const_cast<char* const*>(argv.data()));
+        // execv only returns on failure.
         ::_exit(127);
     }
 

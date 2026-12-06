@@ -655,3 +655,56 @@ TEST_CASE("concurrent MSETs are atomic as seen by MGET across shards", "[server]
     REQUIRE(bad_reads == 0);
     REQUIRE(server.shutdown_and_wait());
 }
+
+TEST_CASE("a read too large for memory gets an error reply and the server carries on", "[server]") {
+#ifdef MINI_DRAGONFLY_UNDER_SANITIZER
+    SKIP("sanitizer builds use the system allocator, which doesn't enforce -m");
+#endif
+    constexpr size_t kKeys = 8;
+    constexpr size_t kValueSize = 1 << 20;
+    const std::string out_of_memory = "-ERR out of memory\r\n";
+
+    // 128 MB per shard; each oversized request below asks for 400 MB.
+    TestServerProcess server(/*smp=*/2, std::nullopt, "256M");
+    TcpClient client("127.0.0.1", server.port());
+
+    const std::string value(kValueSize, 'v');
+    std::vector<std::string> keys;
+    for (size_t k = 0; k < kKeys; ++k) {
+        keys.push_back("big:" + std::to_string(k));
+        client.send(resp_command({"SET", keys.back(), value}));
+        REQUIRE(client.recv_at_least(5) == "+OK\r\n");
+    }
+
+    std::vector<std::string> one_shard = {"MGET"};
+    one_shard.insert(one_shard.end(), 400, keys.front());
+    std::vector<std::string> across_shards = {"MGET"};
+    for (int i = 0; i < 50; ++i) {
+        across_shards.insert(across_shards.end(), keys.begin(), keys.end());
+    }
+
+    // Repeated, so that memory not given back after a failure would show up.
+    // Both from one connection, which therefore has to survive each error.
+    for (int round = 0; round < 3; ++round) {
+        INFO("round " << round);
+        client.send(resp_command(one_shard));
+        REQUIRE(client.recv_at_least(out_of_memory.size()) == out_of_memory);
+        client.send(resp_command(across_shards));
+        REQUIRE(client.recv_at_least(out_of_memory.size()) == out_of_memory);
+    }
+
+    // No keys stayed locked: a write and a read across shards still work.
+    std::vector<std::string> mset = {"MSET"};
+    std::vector<std::string> mget = {"MGET"};
+    std::string expected = "*" + std::to_string(kKeys) + "\r\n";
+    for (const std::string& key : keys) {
+        mset.insert(mset.end(), {key, "small"});
+        mget.push_back(key);
+        expected += "$5\r\nsmall\r\n";
+    }
+    client.send(resp_command(mset));
+    REQUIRE(client.recv_at_least(5) == "+OK\r\n");
+    client.send(resp_command(mget));
+    REQUIRE(client.recv_at_least(expected.size()) == expected);
+    REQUIRE(server.shutdown_and_wait());
+}

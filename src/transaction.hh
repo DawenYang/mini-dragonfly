@@ -20,6 +20,10 @@ namespace mini_dragonfly {
 // keys all live on one shard take a single message. Anything spanning shards
 // is scheduled everywhere first and then executed -- see TxShard.
 //
+// A read command that runs out of memory resolves with an error reply. A
+// write that does so fails the returned future if confined to one shard, and
+// aborts the process if it spans several, since it may be half applied.
+//
 // stores and tx_shards must outlive the returned future.
 seastar::future<std::string> execute_command(seastar::sharded<ShardStore>& stores,
                                              seastar::sharded<TxShard>& tx_shards,

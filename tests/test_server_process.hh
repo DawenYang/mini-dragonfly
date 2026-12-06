@@ -28,7 +28,12 @@ public:
     // used to deterministically provoke an EMFILE/ENFILE from accept()
     // under test, rather than needing to actually exhaust the real
     // process's file descriptors.
-    explicit TestServerProcess(unsigned smp = 1, std::optional<unsigned> fd_limit = std::nullopt);
+    //
+    // memory, if set, is passed as Seastar's -m (e.g. "256M"), the total the
+    // server may allocate, split evenly between its shards. Sanitizer builds
+    // use the system allocator, which ignores it.
+    explicit TestServerProcess(unsigned smp = 1, std::optional<unsigned> fd_limit = std::nullopt,
+                               std::optional<std::string> memory = std::nullopt);
     ~TestServerProcess();
 
     TestServerProcess(const TestServerProcess&) = delete;
